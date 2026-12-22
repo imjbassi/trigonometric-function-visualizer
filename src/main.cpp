@@ -210,7 +210,7 @@ std::string OptionValue(const std::string &arg, int argc, char **argv, int &i) {
 double NumberValue(const std::string &arg, int argc, char **argv, int &i) {
   std::string raw = OptionValue(arg, argc, argv, i);
   auto v = ParseAngle(raw);
-  if (!v)
+  if (!v || !std::isfinite(*v))
     throw ArgError{"invalid number '" + raw + "' for " + arg};
   return *v;
 }
@@ -249,9 +249,11 @@ int main(int argc, char **argv) {
       } else if (arg == "--color") {
         opt.color = true;
       } else if (FlagMatches(arg, nullptr, "--width")) {
-        opt.width = static_cast<int>(NumberValue(arg, argc, argv, i));
+        opt.width = static_cast<int>(
+            std::clamp(NumberValue(arg, argc, argv, i), 0.0, 1e6));
       } else if (FlagMatches(arg, nullptr, "--height")) {
-        opt.height = static_cast<int>(NumberValue(arg, argc, argv, i));
+        opt.height = static_cast<int>(
+            std::clamp(NumberValue(arg, argc, argv, i), 0.0, 1e6));
       } else if (FlagMatches(arg, nullptr, "--xmin")) {
         opt.xmin = NumberValue(arg, argc, argv, i);
       } else if (FlagMatches(arg, nullptr, "--xmax")) {

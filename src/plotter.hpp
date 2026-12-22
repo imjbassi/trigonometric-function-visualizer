@@ -71,13 +71,19 @@ inline std::string RenderPlot(const std::vector<const TrigFunction *> &funcs,
   canvas.SetText(yAxisCol, xAxisRow, '+', false, detail::kAxisColor);
 
   // X ticks at multiples of pi/8 (doubling the step until <= 8 ticks fit).
+  // Ticks are skipped when a bound is too large for its pi/8 multiple to
+  // fit in an int (this also keeps the doubling below from overflowing).
+  const bool ticksFit = std::fabs(opt.xmin) / (kPi / 8.0) < 1e9 &&
+                        std::fabs(opt.xmax) / (kPi / 8.0) < 1e9;
   int stepEighths = 1;
-  while (xrange / (stepEighths * kPi / 8.0) > 8.0)
+  while (ticksFit && xrange / (stepEighths * kPi / 8.0) > 8.0)
     stepEighths *= 2;
   const double xstep = stepEighths * kPi / 8.0;
   const int labelRow = (xAxisRow + 1 < opt.height) ? xAxisRow + 1 : xAxisRow - 1;
-  for (int n = static_cast<int>(std::ceil(opt.xmin / xstep - 1e-9));
-       n <= static_cast<int>(std::floor(opt.xmax / xstep + 1e-9)); ++n) {
+  for (int n = ticksFit ? static_cast<int>(std::ceil(opt.xmin / xstep - 1e-9))
+                        : 0;
+       ticksFit && n <= static_cast<int>(std::floor(opt.xmax / xstep + 1e-9));
+       ++n) {
     if (n == 0)
       continue;
     int col = std::clamp(xToDot(n * xstep) / 2, 0, opt.width - 1);
