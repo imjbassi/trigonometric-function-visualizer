@@ -73,14 +73,24 @@ inline const TrigFunction *FindByName(const std::string &name) {
 }
 
 // Evaluates f at x under the given transform. Returns nullopt at an
-// asymptote (the underlying denominator vanishes) so callers can skip
-// the point instead of plotting garbage.
+// asymptote (the underlying denominator vanishes), for any non-finite input
+// or transform parameter, and when the result would be non-finite, so callers
+// can skip the point instead of plotting garbage.
 inline std::optional<double> Evaluate(const TrigFunction &f, double x,
                                       const Transform &t = {}) {
+  if (!std::isfinite(x) || !std::isfinite(t.amplitude) ||
+      !std::isfinite(t.frequency) || !std::isfinite(t.phase) ||
+      !std::isfinite(t.offset))
+    return std::nullopt;
   double arg = t.frequency * x + t.phase;
+  if (!std::isfinite(arg))
+    return std::nullopt;
   if (f.denom && std::fabs(f.denom(arg)) < 1e-9)
     return std::nullopt;
-  return t.amplitude * f.fn(arg) + t.offset;
+  double value = t.amplitude * f.fn(arg) + t.offset;
+  if (!std::isfinite(value))
+    return std::nullopt;
+  return value;
 }
 
 } // namespace trigviz

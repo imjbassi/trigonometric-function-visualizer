@@ -26,6 +26,7 @@ The screenshot above is real program output (`trig_visualizer sin cos`), rendere
 
 - A C++17-capable compiler (g++, clang++, or MSVC)
 - Optionally, [CMake](https://cmake.org/) 3.10+
+- For regenerating the README images only: Python 3 and the pinned packages in [`requirements-assets.txt`](requirements-assets.txt)
 
 ### Build with CMake
 
@@ -47,6 +48,14 @@ g++ -std=c++17 -O2 src/main.cpp -o trig_visualizer
 ```bash
 ctest --test-dir build --output-on-failure
 ```
+
+The test suite covers angle parsing (including rejection of `nan`/`inf` and
+overflowing literals), pi-fraction/number formatting, nice-step selection at
+extreme magnitudes, function lookup, finite/asymptote evaluation, canvas
+bounds, and plot rendering. It also checks that `Canvas` rejects non-positive
+sizes and that `RenderPlot` rejects non-finite/inverted ranges, non-finite
+transform parameters, null function entries and automatic y ranges that would
+overflow.
 
 ## Usage
 
@@ -117,6 +126,16 @@ flowchart TD
 
 The canvas is a grid of character cells, each holding a 2×4 Braille dot matrix (`U+2800`–`U+28FF`), a text overlay (axes and labels), and a color. Curves are sampled once per dot column and adjacent samples are connected vertically — except across jump discontinuities, which are detected by the size of the jump relative to the y range. Asymptotes are caught by checking the underlying denominator (`cos` for tan/sec, `sin` for csc/cot) before dividing.
 
+### Using the headers as a library
+
+The headers in `src/` are self-contained and can be included directly.
+`RenderPlot` validates its options and throws `std::invalid_argument` for
+non-positive dimensions, non-finite or inverted x ranges, non-finite transform
+parameters, null function entries, or an automatic y range that would overflow.
+`Canvas` rejects non-positive sizes, `ParseAngle` rejects non-finite literals
+such as `nan` and `inf`, and `Evaluate` returns no value for non-finite inputs
+or results instead of propagating them into the renderer.
+
 ## Project structure
 
 ```
@@ -139,6 +158,7 @@ The canvas is a grid of character cells, each holding a 2×4 Braille dot matrix 
 │   └── unit_circle.png
 ├── CMakeLists.txt
 ├── LICENSE
+├── requirements-assets.txt       # pinned packages for regenerating the images
 └── README.md
 ```
 
@@ -151,12 +171,15 @@ All README images are checked into `assets/` so they render on GitHub without ex
 The terminal screenshot is generated from real program output; the reference diagrams are drawn with matplotlib:
 
 ```bash
-# terminal screenshot (build the project first)
-pip install Pillow
+# optional tooling for image regeneration (not needed to build or run the tool)
+pip install -r requirements-assets.txt
+
+# terminal screenshot (build the project first; needs the DejaVu/FreeMono fonts
+# at the Linux paths referenced in the script)
 python assets/generate_screenshot.py build/trig_visualizer
 
-# matplotlib reference diagrams
-pip install matplotlib numpy
+# matplotlib reference diagrams (currently assets/functions_overview.png and
+# assets/unit_circle.png)
 python assets/generate_diagrams.py
 ```
 

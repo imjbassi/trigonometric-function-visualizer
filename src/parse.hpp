@@ -46,6 +46,8 @@ inline std::optional<double> ParseAngle(const std::string &input) {
       double v = std::stod(s.substr(pos), &used);
       if (used != s.size() - pos)
         return std::nullopt;
+      if (!std::isfinite(v))
+        return std::nullopt;
       return sign * v;
     } catch (...) {
       return std::nullopt;
@@ -66,6 +68,8 @@ inline std::optional<double> ParseAngle(const std::string &input) {
       } catch (...) {
         return std::nullopt;
       }
+      if (!std::isfinite(coef))
+        return std::nullopt;
     }
   }
 
@@ -82,11 +86,14 @@ inline std::optional<double> ParseAngle(const std::string &input) {
     } catch (...) {
       return std::nullopt;
     }
-    if (denom == 0.0)
+    if (!std::isfinite(denom) || denom == 0.0)
       return std::nullopt;
   }
 
-  return sign * coef * kPi / denom;
+  double value = sign * coef * kPi / denom;
+  if (!std::isfinite(value))
+    return std::nullopt;
+  return value;
 }
 
 // Formats (num/den) * pi as a compact label, e.g. (3, 4) -> "3π/4",
@@ -120,14 +127,18 @@ inline std::string FormatNumber(double v) {
 
 // Smallest "nice" step (1, 2, 2.5, or 5 times a power of ten) >= target.
 inline double NiceStep(double target) {
-  if (target <= 0)
+  if (!(target > 0.0) || !std::isfinite(target))
     return 1.0;
   double mag = std::pow(10.0, std::floor(std::log10(target)));
+  if (!(mag > 0.0) || !std::isfinite(mag))
+    return 1.0; // underflow/overflow on extreme targets
   for (double m : {1.0, 2.0, 2.5, 5.0, 10.0}) {
-    if (mag * m >= target - 1e-12)
-      return mag * m;
+    double step = mag * m;
+    if (std::isfinite(step) && step >= target - 1e-12)
+      return step;
   }
-  return 10.0 * mag;
+  double fallback = 10.0 * mag;
+  return std::isfinite(fallback) ? fallback : 1.0;
 }
 
 } // namespace trigviz

@@ -1,0 +1,8 @@
+# Optional dependencies for regenerating the images in assets/. They are not
+# needed to build or run the visualizer.
+#
+# Versions used to regenerate the committed images from Python 3.14 on Windows;
+# generate_diagrams.py reproduced both committed PNGs byte-for-byte.
+Pillow==12.1.1
+matplotlib==3.10.8
+numpy==2.4.2

@@ -1,8 +1,9 @@
 """Generates the reference diagrams used in README.md.
 
 Run with: python assets/generate_diagrams.py
-Requires matplotlib. Output PNGs are checked into assets/ so the README
-renders on GitHub without anyone having to run this script.
+Requires the pinned packages in requirements-assets.txt (matplotlib, numpy).
+Output PNGs are checked into assets/ so the README renders on GitHub without
+anyone having to run this script.
 """
 
 import numpy as np

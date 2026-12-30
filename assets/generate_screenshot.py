@@ -5,7 +5,7 @@ a dark terminal window so the README can show the tool exactly as it looks.
 
 Usage:
     cmake -B build && cmake --build build
-    pip install Pillow
+    pip install -r requirements-assets.txt
     python assets/generate_screenshot.py [path/to/trig_visualizer]
 """
 

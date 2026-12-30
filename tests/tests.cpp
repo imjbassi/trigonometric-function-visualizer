@@ -3,6 +3,8 @@
 
 #include <cmath>
 #include <iostream>
+#include <limits>
+#include <stdexcept>
 #include <string>
 
 #include "../src/canvas.hpp"
@@ -46,6 +48,21 @@ void TestParseAngle() {
   CHECK(!ParseAngle("pi/0"));
   CHECK(!ParseAngle("1.5x"));
   CHECK(!ParseAngle("-"));
+  CHECK(Near(*ParseAngle("1e3"), 1000.0));
+
+  // Non-finite literals and expressions must be rejected by the parser itself
+  // (std::stod accepts "nan"/"inf", and overflow must not produce inf/NaN).
+  CHECK(!ParseAngle("nan"));
+  CHECK(!ParseAngle("NaN"));
+  CHECK(!ParseAngle("inf"));
+  CHECK(!ParseAngle("-inf"));
+  CHECK(!ParseAngle("infinity"));
+  CHECK(!ParseAngle("1e999"));
+  CHECK(!ParseAngle("-1e999"));
+  CHECK(!ParseAngle("nanpi"));
+  CHECK(!ParseAngle("infpi"));
+  CHECK(!ParseAngle("pi/nan"));
+  CHECK(!ParseAngle("pi/inf"));
 }
 
 void TestFormatPiFraction() {
@@ -69,6 +86,16 @@ void TestNiceStep() {
   CHECK(Near(NiceStep(3.0), 5.0));
   CHECK(Near(NiceStep(7.0), 10.0));
   CHECK(Near(NiceStep(0.3), 0.5));
+
+  // Degenerate/extreme targets must still yield a positive finite step.
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  CHECK(NiceStep(0.0) == 1.0);
+  CHECK(NiceStep(-5.0) == 1.0);
+  CHECK(NiceStep(nan) == 1.0);
+  CHECK(NiceStep(inf) == 1.0);
+  CHECK(std::isfinite(NiceStep(1e-320)) && NiceStep(1e-320) > 0.0);
+  CHECK(std::isfinite(NiceStep(1e308)) && NiceStep(1e308) > 0.0);
 }
 
 void TestLookup() {
@@ -111,6 +138,47 @@ void TestEvaluate() {
   Transform shiftIntoAsymptote;
   shiftIntoAsymptote.phase = kPi / 2;
   CHECK(!Evaluate(tangent, 0.0, shiftIntoAsymptote));
+
+  // Non-finite inputs, transform parameters and overflowing results are
+  // rejected rather than propagated into the renderer.
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  CHECK(!Evaluate(sine, nan));
+  CHECK(!Evaluate(sine, inf));
+  CHECK(!Evaluate(sine, -inf));
+  CHECK(!Evaluate(tangent, nan));
+  Transform bad;
+  bad.amplitude = nan;
+  CHECK(!Evaluate(sine, 1.0, bad));
+  bad = Transform{};
+  bad.amplitude = inf;
+  CHECK(!Evaluate(sine, 1.0, bad));
+  bad = Transform{};
+  bad.frequency = inf;
+  CHECK(!Evaluate(sine, 1.0, bad));
+  bad = Transform{};
+  bad.frequency = nan;
+  CHECK(!Evaluate(sine, 1.0, bad));
+  bad = Transform{};
+  bad.phase = nan;
+  CHECK(!Evaluate(sine, 1.0, bad));
+  bad = Transform{};
+  bad.phase = -inf;
+  CHECK(!Evaluate(sine, 1.0, bad));
+  bad = Transform{};
+  bad.offset = nan;
+  CHECK(!Evaluate(sine, 1.0, bad));
+  bad = Transform{};
+  bad.offset = inf;
+  CHECK(!Evaluate(sine, 1.0, bad));
+  bad = Transform{};
+  bad.amplitude = 1e308;
+  bad.offset = 1e308;
+  CHECK(!Evaluate(sine, kPi / 2, bad)); // 1e308 + 1e308 overflows to inf
+  // Huge x with a frequency that overflows the argument is also skipped.
+  bad = Transform{};
+  bad.frequency = 1e308;
+  CHECK(!Evaluate(sine, 1e308, bad));
 }
 
 void TestCanvas() {
@@ -153,6 +221,183 @@ void TestCanvas() {
     c.SetText(0, 99, 'x', true);
     CHECK(c.Render(false, false) == "\n\n");
   }
+  {
+    // Non-positive sizes are rejected instead of wrapping to a huge size_t.
+    int threw = 0;
+    try {
+      Canvas c(0, 1);
+      (void)c;
+    } catch (const std::invalid_argument &) {
+      ++threw;
+    }
+    try {
+      Canvas c(-4, 2);
+      (void)c;
+    } catch (const std::invalid_argument &) {
+      ++threw;
+    }
+    try {
+      Canvas c(2, 0);
+      (void)c;
+    } catch (const std::invalid_argument &) {
+      ++threw;
+    }
+    try {
+      Canvas c(2, -3);
+      (void)c;
+    } catch (const std::invalid_argument &) {
+      ++threw;
+    }
+    CHECK(threw == 4);
+  }
+  {
+    // An impossibly large (but representable) size overflows the allocator
+    // safely with an exception rather than allocating/corrupting memory.
+    bool threw = false;
+    try {
+      Canvas c(std::numeric_limits<int>::max(), std::numeric_limits<int>::max());
+      (void)c;
+    } catch (const std::exception &) {
+      threw = true;
+    }
+    CHECK(threw);
+  }
+}
+
+bool ThrowsInvalidPlot(const PlotOptions &opt,
+                       const std::vector<const TrigFunction *> &funcs) {
+  try {
+    (void)RenderPlot(funcs, opt);
+  } catch (const std::invalid_argument &) {
+    return true;
+  }
+  return false;
+}
+
+void TestValidation() {
+  const std::vector<const TrigFunction *> sine = {FindByKey('s')};
+  const std::vector<const TrigFunction *> tangent = {FindByKey('t')};
+  PlotOptions base;
+  base.width = 60;
+  base.height = 20;
+  base.color = false;
+
+  // The baseline must be valid.
+  CHECK(!ThrowsInvalidPlot(base, sine));
+  CHECK(!ThrowsInvalidPlot(base, tangent));
+
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  PlotOptions o;
+
+  o = base;
+  o.width = 0;
+  CHECK(ThrowsInvalidPlot(o, sine));
+  o = base;
+  o.width = -10;
+  CHECK(ThrowsInvalidPlot(o, sine));
+  o = base;
+  o.height = 0;
+  CHECK(ThrowsInvalidPlot(o, sine));
+  o = base;
+  o.height = -1;
+  CHECK(ThrowsInvalidPlot(o, sine));
+
+  o = base;
+  o.xmin = nan;
+  CHECK(ThrowsInvalidPlot(o, sine));
+  o = base;
+  o.xmax = inf;
+  CHECK(ThrowsInvalidPlot(o, sine));
+  o = base;
+  o.xmin = -inf;
+  CHECK(ThrowsInvalidPlot(o, sine));
+  o = base;
+  o.xmin = 2.0;
+  o.xmax = 2.0;
+  CHECK(ThrowsInvalidPlot(o, sine));
+  o = base;
+  o.xmin = 3.0;
+  o.xmax = 2.0;
+  CHECK(ThrowsInvalidPlot(o, sine));
+  o = base;
+  o.xmin = -1e308;
+  o.xmax = 1e308; // xmax - xmin overflows to inf
+  CHECK(ThrowsInvalidPlot(o, sine));
+
+  o = base;
+  o.ymax = -1.0;
+  CHECK(ThrowsInvalidPlot(o, sine));
+  o = base;
+  o.ymax = nan;
+  CHECK(ThrowsInvalidPlot(o, sine));
+  o = base;
+  o.ymax = inf;
+  CHECK(ThrowsInvalidPlot(o, sine));
+
+  Transform bad;
+  bad.amplitude = nan;
+  o = base;
+  o.transform = bad;
+  CHECK(ThrowsInvalidPlot(o, sine));
+  bad = Transform{};
+  bad.frequency = inf;
+  o = base;
+  o.transform = bad;
+  CHECK(ThrowsInvalidPlot(o, sine));
+  bad = Transform{};
+  bad.phase = -inf;
+  o = base;
+  o.transform = bad;
+  CHECK(ThrowsInvalidPlot(o, sine));
+  bad = Transform{};
+  bad.offset = nan;
+  o = base;
+  o.transform = bad;
+  CHECK(ThrowsInvalidPlot(o, sine));
+
+  // A null function entry is rejected rather than dereferenced.
+  CHECK(ThrowsInvalidPlot(base, {nullptr}));
+
+  // 4 * amplitude overflows only once the automatic (unbounded) y range is
+  // computed, so this is caught inside RenderPlot.
+  o = base;
+  o.transform.amplitude = 1e308;
+  CHECK(!ThrowsInvalidPlot(o, sine)); // bounded: ymax = 1e308 + 0.5 is finite
+  CHECK(ThrowsInvalidPlot(o, tangent)); // unbounded: 4 * 1e308 overflows
+
+  // Extreme but valid ranges render without producing inf/NaN labels or
+  // crashing; small canvases clip labels safely.
+  PlotOptions big = base;
+  big.ymax = 1e308;
+  std::string bigPlot = RenderPlot(sine, big);
+  CHECK(bigPlot.find("sine") != std::string::npos);
+  CHECK(bigPlot.find("nan") == std::string::npos);
+  CHECK(bigPlot.find("inf") == std::string::npos);
+
+  PlotOptions tiny = base;
+  tiny.ymax = 1e-300;
+  std::string tinyPlot = RenderPlot(sine, tiny);
+  CHECK(tinyPlot.find("sine") != std::string::npos);
+  CHECK(tinyPlot.find("nan") == std::string::npos);
+  CHECK(tinyPlot.find("inf") == std::string::npos);
+
+  PlotOptions wide = base;
+  wide.xmin = -1e300;
+  wide.xmax = 1e300;
+  std::string widePlot = RenderPlot(sine, wide);
+  CHECK(widePlot.find("sine") != std::string::npos);
+
+  PlotOptions small = base;
+  small.width = 1;
+  small.height = 1;
+  CHECK(RenderPlot(sine, small).find("sine") != std::string::npos);
+  small.width = 2;
+  small.height = 2;
+  CHECK(RenderPlot(sine, small).find("sine") != std::string::npos);
+  small.width = 3;
+  small.height = 3;
+  CHECK(RenderPlot(sine, small).find("sine") != std::string::npos);
 }
 
 void TestRenderPlot() {
@@ -193,6 +438,7 @@ int main() {
   TestEvaluate();
   TestCanvas();
   TestRenderPlot();
+  TestValidation();
 
   if (failures == 0) {
     std::cout << "All tests passed.\n";

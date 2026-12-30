@@ -2,6 +2,8 @@
 // with plain text overlays (axes and labels), with optional ANSI color.
 #pragma once
 
+#include <limits>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -9,9 +11,19 @@ namespace trigviz {
 
 class Canvas {
 public:
+  // Throws std::invalid_argument for non-positive sizes (a negative int would
+  // otherwise convert to a huge size_t and attempt a giant allocation) and
+  // std::length_error if the cell count would overflow size_t.
   Canvas(int cellsWide, int cellsHigh)
-      : width_(cellsWide), height_(cellsHigh),
-        cells_(static_cast<size_t>(cellsWide) * cellsHigh) {}
+      : width_(cellsWide), height_(cellsHigh) {
+    if (cellsWide <= 0 || cellsHigh <= 0)
+      throw std::invalid_argument("Canvas dimensions must be positive");
+    const size_t w = static_cast<size_t>(cellsWide);
+    const size_t h = static_cast<size_t>(cellsHigh);
+    if (w > std::numeric_limits<size_t>::max() / h)
+      throw std::length_error("Canvas dimensions are too large");
+    cells_.resize(w * h);
+  }
 
   int Width() const { return width_; }
   int Height() const { return height_; }

@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -22,6 +24,28 @@ struct PlotOptions {
   bool color = true;
   Transform transform;
 };
+
+// Returns a human-readable reason when opt cannot be rendered safely, or
+// nullopt when it is valid. Called by RenderPlot (which throws
+// std::invalid_argument on failure) and by the CLI before rendering.
+inline std::optional<std::string> ValidatePlotOptions(const PlotOptions &opt) {
+  if (opt.width <= 0 || opt.height <= 0)
+    return "width and height must be positive";
+  if (!std::isfinite(opt.xmin) || !std::isfinite(opt.xmax))
+    return "xmin and xmax must be finite";
+  if (!(opt.xmax > opt.xmin))
+    return "xmax must be greater than xmin";
+  const double xrange = opt.xmax - opt.xmin;
+  if (!std::isfinite(xrange) || !(xrange > 0.0))
+    return "x range is too large";
+  if (!std::isfinite(opt.ymax) || opt.ymax < 0.0)
+    return "ymax must be finite and non-negative (0 selects automatic scaling)";
+  const Transform &t = opt.transform;
+  if (!std::isfinite(t.amplitude) || !std::isfinite(t.frequency) ||
+      !std::isfinite(t.phase) || !std::isfinite(t.offset))
+    return "amplitude, frequency, phase and offset must be finite";
+  return std::nullopt;
+}
 
 namespace detail {
 
@@ -44,18 +68,29 @@ inline double AutoYMax(const std::vector<const TrigFunction *> &funcs,
 // Renders the plot (axes + curves) followed by a legend line per function.
 inline std::string RenderPlot(const std::vector<const TrigFunction *> &funcs,
                               const PlotOptions &opt) {
+  if (auto error = ValidatePlotOptions(opt))
+    throw std::invalid_argument("RenderPlot: " + *error);
+  for (const auto *f : funcs)
+    if (f == nullptr)
+      throw std::invalid_argument("RenderPlot: function list contains null");
+
   Canvas canvas(opt.width, opt.height);
   const int dotW = canvas.DotWidth();
   const int dotH = canvas.DotHeight();
   const double xrange = opt.xmax - opt.xmin;
-  const double ymax = opt.ymax > 0 ? opt.ymax
-                                   : detail::AutoYMax(funcs, opt.transform);
+  double ymax = opt.ymax > 0 ? opt.ymax
+                             : detail::AutoYMax(funcs, opt.transform);
+  if (!std::isfinite(ymax) || !(ymax > 0.0))
+    throw std::invalid_argument(
+        "RenderPlot: automatic y range is not finite; pass an explicit ymax");
 
   auto xToDot = [&](double x) {
     return static_cast<int>((x - opt.xmin) / xrange * dotW);
   };
   auto yToDot = [&](double y) {
-    return static_cast<int>((ymax - y) / (2.0 * ymax) * dotH);
+    // Equivalent to (ymax - y) / (2 * ymax) * dotH, but avoids overflowing
+    // 2 * ymax for very large (yet valid) y ranges.
+    return static_cast<int>((1.0 - y / ymax) * 0.5 * dotH);
   };
 
   // Axes (weak text, so curves draw over them).
@@ -90,12 +125,12 @@ inline std::string RenderPlot(const std::vector<const TrigFunction *> &funcs,
     canvas.SetText(col, xAxisRow, '+', false, detail::kAxisColor);
     std::string label = FormatPiFraction(n * stepEighths, 8, opt.ascii);
     int cols = static_cast<int>(Canvas::SplitGlyphs(label).size());
-    int start = std::clamp(col - cols / 2, 0, opt.width - cols);
+    int start = std::clamp(col - cols / 2, 0, std::max(0, opt.width - cols));
     canvas.SetLabel(start, labelRow, label, detail::kAxisColor);
   }
 
   // Y ticks at "nice" intervals, labeled beside the y-axis.
-  const double ystep = NiceStep(2.0 * ymax / 6.0);
+  const double ystep = NiceStep(ymax / 3.0);
   for (int n = static_cast<int>(std::ceil(-ymax / ystep));
        n <= static_cast<int>(std::floor(ymax / ystep)); ++n) {
     if (n == 0)
@@ -113,7 +148,7 @@ inline std::string RenderPlot(const std::vector<const TrigFunction *> &funcs,
     double prevY = 0;
     bool prevValid = false;
     for (int dx = 0; dx < dotW; ++dx) {
-      double x = opt.xmin + (dx + 0.5) * xrange / dotW;
+      double x = opt.xmin + ((dx + 0.5) / dotW) * xrange;
       auto y = Evaluate(*f, x, opt.transform);
       bool valid = y.has_value() && std::fabs(*y) <= ymax;
       if (valid) {

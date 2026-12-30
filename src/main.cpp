@@ -28,6 +28,25 @@ using namespace trigviz;
 
 constexpr const char *kVersion = "2.0.0";
 
+// Renders user-controlled text safely for terminal output: printable ASCII and
+// non-ASCII bytes pass through, control bytes become \xNN, so a CLI argument or
+// interactive token cannot inject ANSI/terminal escape sequences.
+std::string EscapeForTerminal(const std::string &text) {
+  static const char kHex[] = "0123456789abcdef";
+  std::string out;
+  out.reserve(text.size());
+  for (unsigned char c : text) {
+    if (c < 0x20 || c == 0x7f) {
+      out += "\\x";
+      out += kHex[c >> 4];
+      out += kHex[c & 0x0f];
+    } else {
+      out += static_cast<char>(c);
+    }
+  }
+  return out;
+}
+
 bool StdoutIsTerminal() {
 #ifdef _WIN32
   return _isatty(_fileno(stdout)) != 0;
@@ -156,8 +175,9 @@ std::string TitleFor(const std::vector<const TrigFunction *> &funcs,
 
 void ShowPlot(std::vector<const TrigFunction *> funcs, const PlotOptions &opt) {
   Deduplicate(funcs);
-  std::cout << '\n' << TitleFor(funcs, opt) << "\n\n"
-            << RenderPlot(funcs, opt);
+  // Render before writing anything so a validation error leaves stdout clean.
+  std::string plot = RenderPlot(funcs, opt);
+  std::cout << '\n' << TitleFor(funcs, opt) << "\n\n" << plot;
 }
 
 void RunInteractive(const PlotOptions &opt) {
@@ -179,7 +199,8 @@ void RunInteractive(const PlotOptions &opt) {
         break;
       }
       if (!ResolveToken(token, funcs)) {
-        std::cout << "Unrecognized option '" << token << "'. Try again.\n";
+        std::cout << "Unrecognized option '" << EscapeForTerminal(token)
+                  << "'. Try again.\n";
         ok = false;
         break;
       }
@@ -203,7 +224,7 @@ std::string OptionValue(const std::string &arg, int argc, char **argv, int &i) {
   if (eq != std::string::npos)
     return arg.substr(eq + 1);
   if (i + 1 >= argc)
-    throw ArgError{"missing value for " + arg};
+    throw ArgError{"missing value for " + EscapeForTerminal(arg)};
   return argv[++i];
 }
 
@@ -211,7 +232,8 @@ double NumberValue(const std::string &arg, int argc, char **argv, int &i) {
   std::string raw = OptionValue(arg, argc, argv, i);
   auto v = ParseAngle(raw);
   if (!v || !std::isfinite(*v))
-    throw ArgError{"invalid number '" + raw + "' for " + arg};
+    throw ArgError{"invalid number '" + EscapeForTerminal(raw) + "' for " +
+                   EscapeForTerminal(arg)};
   return *v;
 }
 
@@ -270,16 +292,18 @@ int main(int argc, char **argv) {
         opt.transform.offset = NumberValue(arg, argc, argv, i);
       } else if (!arg.empty() && arg[0] == '-' && arg.size() > 1 &&
                  !std::isdigit(static_cast<unsigned char>(arg[1]))) {
-        throw ArgError{"unknown option " + arg + " (see --help)"};
+        throw ArgError{"unknown option " + EscapeForTerminal(arg) +
+                       " (see --help)"};
       } else if (!ResolveToken(arg, funcs)) {
-        throw ArgError{"unknown function '" + arg + "' (see --help)"};
+        throw ArgError{"unknown function '" + EscapeForTerminal(arg) +
+                       "' (see --help)"};
       }
     }
 
     opt.width = std::clamp(opt.width, 40, 400);
     opt.height = std::clamp(opt.height, 10, 200);
-    if (opt.xmax <= opt.xmin)
-      throw ArgError{"--xmax must be greater than --xmin"};
+    if (auto error = ValidatePlotOptions(opt))
+      throw ArgError{*error};
     if (opt.transform.amplitude == 0.0)
       throw ArgError{"--amplitude must be nonzero"};
   } catch (const ArgError &e) {
@@ -287,11 +311,18 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  if (!funcs.empty()) {
-    ShowPlot(funcs, opt);
+  try {
+    if (!funcs.empty()) {
+      ShowPlot(funcs, opt);
+      return 0;
+    }
+    RunInteractive(opt);
     return 0;
+  } catch (const std::exception &e) {
+    // RenderPlot may still reject options that only fail once the automatic
+    // y range is known (e.g. an amplitude so large that 4 * amplitude
+    // overflows); report it cleanly instead of terminating.
+    std::cerr << "error: " << e.what() << '\n';
+    return 1;
   }
-
-  RunInteractive(opt);
-  return 0;
 }
